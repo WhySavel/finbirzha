@@ -11,12 +11,15 @@ let toastTimer;
 const modal = $('#modal');
 const root = $('#root');
 
-const apiOrigin = $('meta[name="api-origin"]')?.content || '';
-const sessionKey = 'finbirzha-session';
+const demo = !!$('meta[name="browser-demo"]');
+const demoApi = demo ? import('./demo-api.mjs') : null;
+const apiOrigin = demo ? location.origin : $('meta[name="api-origin"]')?.content || '';
+const sessionKey = demo ? 'finbirzha-demo-session' : 'finbirzha-session';
 function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers);
   const token = apiOrigin && sessionStorage.getItem(sessionKey);
   if (token) headers.set('authorization','Bearer '+token);
+  if (demo) return demoApi.then(module => module.request(path,{...options,headers}));
   return fetch(apiOrigin+'/api/'+path,{...options,headers,credentials:apiOrigin?'omit':'same-origin'});
 }
 async function api(path, method = 'GET', data) {
@@ -62,10 +65,11 @@ function bindForm(form, fn) {
     event.preventDefault();
     const submit = event.submitter || form.querySelector('button');
     if (submit.disabled) return;
+    const data = new FormData(form,event.submitter || undefined);
     submit.disabled = true;
     const failure = form.querySelector('.form-error');
     failure.textContent = '';
-    try { await fn(new FormData(form)); }
+    try { await fn(data); }
     catch (e) { failure.textContent = e.message; }
     finally { submit.disabled = false; }
   });
@@ -195,6 +199,16 @@ $('#close').onclick = () => modal.close();
 function accountDialog(register = false) {
   if (account.signedIn) {
     show('Личный кабинет','<div class="actions"><button class="btn primary" data-page="'+(role==='student'?'profile':'vacancies')+'">Открыть кабинет</button></div>');
+    return;
+  }
+  if (demo) {
+    show('Выбери роль','<p class="intro">Демоверсия. Можно попробовать обе роли без почты и пароля.</p><form id="auth-form">'+error+'<div class="actions"><button class="btn primary" name="role" value="student">Студент</button><button class="btn" name="role" value="employer">Работодатель</button></div></form>');
+    bindForm($('#auth-form'), async data => {
+      account = await api('demo-login','POST',{role:data.get('role')});
+      role = account.role;
+      modal.close();
+      await go(role==='student'?'profile':'vacancies');
+    });
     return;
   }
   const roleField = register ? '<label>Роль<select name="role" required><option value="" selected disabled>Выберите роль</option><option value="student">Студент</option><option value="employer">Работодатель</option></select></label>' : '';
