@@ -11,6 +11,14 @@ let toastTimer;
 const modal = $('#modal');
 const root = $('#root');
 
+const apiOrigin = $('meta[name="api-origin"]')?.content || '';
+const sessionKey = 'finbirzha-session';
+function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  const token = apiOrigin && sessionStorage.getItem(sessionKey);
+  if (token) headers.set('authorization','Bearer '+token);
+  return fetch(apiOrigin+'/api/'+path,{...options,headers,credentials:apiOrigin?'omit':'same-origin'});
+}
 async function api(path, method = 'GET', data) {
   const options = {method};
   if (data instanceof FormData) options.body = data;
@@ -18,9 +26,14 @@ async function api(path, method = 'GET', data) {
     options.headers = {'content-type':'application/json'};
     options.body = JSON.stringify(data);
   }
-  const response = await fetch('/api/' + path, options);
+  const response = await apiFetch(path,options);
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Попробуйте ещё раз.');
+  if (apiOrigin && result.token) {
+    sessionStorage.setItem(sessionKey,result.token);
+    delete result.token;
+  }
+  if (apiOrigin && result.signedIn === false) sessionStorage.removeItem(sessionKey);
   return result;
 }
 const options = choices => choices.map(value => '<option>' + esc(value) + '</option>').join('');
@@ -96,7 +109,7 @@ function jobDetails(job) {
   });
 }
 function portfolio(items,user,job='') {
-  return items.length ? '<div class="portfolio">'+items.map(item => '<article><small class="dim">'+esc(item.kind)+'</small><h3>'+esc(item.title)+'</h3><p class="copy">'+esc(item.description)+'</p>'+(item.link?'<a href="'+esc(item.link)+'" rel="noopener noreferrer" target="_blank">Открыть ссылку</a>':'')+(item.filename?'<a href="/api/file/'+esc(user)+'/'+esc(item.id)+(job?'?job='+esc(job):'')+'">Скачать '+esc(item.filename)+'</a>':'')+'</article>').join('')+'</div>' : empty('Портфолио пока пустое.');
+  return items.length ? '<div class="portfolio">'+items.map(item => '<article><small class="dim">'+esc(item.kind)+'</small><h3>'+esc(item.title)+'</h3><p class="copy">'+esc(item.description)+'</p>'+(item.link?'<a href="'+esc(item.link)+'" rel="noopener noreferrer" target="_blank">Открыть ссылку</a>':'')+(item.filename?'<a data-download href="'+esc(apiOrigin)+'/api/file/'+esc(user)+'/'+esc(item.id)+(job?'?job='+esc(job):'')+'" download="'+esc(item.filename)+'">Скачать '+esc(item.filename)+'</a>':'')+'</article>').join('')+'</div>' : empty('Портфолио пока пустое.');
 }
 function studentProfile(profile) {
   const p = profile.data || {};
@@ -210,6 +223,21 @@ $('#sign-out').onclick = async event => {
   }
 };
 document.addEventListener('click', async event => {
+  const download = event.target.closest('[data-download]');
+  if (apiOrigin && download) {
+    event.preventDefault();
+    try {
+      const response = await apiFetch(new URL(download.href).pathname.slice(5)+new URL(download.href).search);
+      if (!response.ok) throw new Error('Не удалось скачать файл.');
+      const blobUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = download.download;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(blobUrl),1000);
+    } catch (e) { notify(e.message); }
+    return;
+  }
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.page) {

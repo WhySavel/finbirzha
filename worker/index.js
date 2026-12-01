@@ -80,7 +80,7 @@ async function limitAuth(request, bucket) {
   }
   reject('Слишком много попыток. Попробуйте через 15 минут.',429);
 }
-async function authenticate(request,bucket,signUp) {
+async function authenticate(request,bucket,signUp,external) {
   if (+request.headers.get('content-length') > 8192) reject('Запрос слишком большой.',413);
   let data;
   try { data = await request.json(); } catch { reject('Проверьте почту и пароль.'); }
@@ -108,20 +108,23 @@ async function authenticate(request,bucket,signUp) {
   }
   const token = hex(random(32));
   await put(bucket,'session/'+await hash(token),{user:account.user,role:account.role,expires:Date.now()+sessionAge*1000});
-  return sessionResponse({signedIn:true,role:account.role},token,sessionAge,signUp?201:200);
+  const body = {signedIn:true,role:account.role};
+  const status = signUp ? 201 : 200;
+  return external ? json({...body,token},status) : sessionResponse(body,token,sessionAge,status);
 }
-async function api(request, env, path) {
+async function api(request, env, path, external) {
   const bucket = env.BUCKET;
   const url = new URL(request.url);
   const method = request.method;
-  if (method !== 'GET' && request.headers.get('origin') !== url.origin) reject('Запрос отклонён.', 403);
-  if (method === 'POST' && (path === 'register' || path === 'login')) return authenticate(request,bucket,path === 'register');
-  const token = request.headers.get('cookie')?.split(';').map(part => part.trim())
+  if (method !== 'GET' && !external && request.headers.get('origin') !== url.origin) reject('Запрос отклонён.', 403);
+  if (method === 'POST' && (path === 'register' || path === 'login')) return authenticate(request,bucket,path === 'register',external);
+  const token = external ? request.headers.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] : request.headers.get('cookie')?.split(';').map(part => part.trim())
     .find(part => part.startsWith(sessionCookie+'='))?.slice(sessionCookie.length+1);
   const sessionKey = validUser.test(token) ? 'session/'+await hash(token) : null;
   if (path === 'logout' && method === 'POST') {
     if (sessionKey) await bucket.delete(sessionKey);
-    return sessionResponse({signedIn:false,role:null},'',0);
+    const body = {signedIn:false,role:null};
+    return external ? json(body) : sessionResponse(body,'',0);
   }
   const session = sessionKey && await get(bucket,sessionKey);
   const account = session && session.expires > Date.now() ? session : null;
@@ -237,11 +240,26 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/')) {
-      try { return await api(request, env, path.slice(5)); }
-      catch (error) {
-        if (!error.status) console.error(error);
-        return json({error: error.status ? error.message : 'Не удалось сохранить или загрузить данные. Попробуйте ещё раз.'}, error.status || 500);
+      const origin = request.headers.get('origin');
+      const external = !!env.FRONTEND_ORIGIN && origin === env.FRONTEND_ORIGIN;
+      let response;
+      if (request.method === 'OPTIONS') {
+        if (!external) return new Response(null,{status:403});
+        response = new Response(null,{status:204,headers:{
+          'access-control-allow-methods':'GET, POST, PUT, PATCH, OPTIONS',
+          'access-control-allow-headers':'Content-Type, Authorization',
+          'access-control-max-age':'600'
+        }});
+      } else {
+        try { response = await api(request, env, path.slice(5), external); }
+        catch (error) {
+          if (!error.status) console.error(error);
+          response = json({error: error.status ? error.message : 'Не удалось сохранить или загрузить данные. Попробуйте ещё раз.'}, error.status || 500);
+        }
       }
+      response.headers.append('vary','Origin');
+      if (external) response.headers.set('access-control-allow-origin',origin);
+      return response;
     }
     const asset = assets[path];
     if (!asset) return new Response('Страница не найдена', {status:404});

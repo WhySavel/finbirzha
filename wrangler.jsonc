@@ -1,0 +1,18 @@
+{
+  "name": "finbirzha",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "node build.mjs"
+  },
+  "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "finbirzha-data"
+    }
+  ],
+  "vars": {
+    "FRONTEND_ORIGIN": "https://whysavel.github.io"
+  }
+}
